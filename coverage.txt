@@ -1,0 +1,25 @@
+Name                          Stmts   Miss  Cover   Missing
+-----------------------------------------------------------
+accounts\__init__.py              0      0   100%
+accounts\admin.py                 4      0   100%
+accounts\models.py                8      0   100%
+accounts\serializers.py          44      4    91%   41-42, 64-65
+accounts\views.py                22      0   100%
+config\__init__.py                2      0   100%
+config\celery.py                  6      0   100%
+config\schema.py                  8      0   100%
+config\settings.py               44      1    98%   68
+config\urls.py                    9      0   100%
+habits\__init__.py                0      0   100%
+habits\admin.py                   3      0   100%
+habits\models.py                 28      0   100%
+habits\paginators.py              4      0   100%
+habits\serializers.py            11      0   100%
+habits\validators.py             18      0   100%
+habits\views.py                  49      1    98%   68
+notifications\__init__.py         0      0   100%
+notifications\scheduling.py      19      0   100%
+notifications\services.py        16      0   100%
+notifications\tasks.py           41      0   100%
+-----------------------------------------------------------
+TOTAL                           336      6    98%

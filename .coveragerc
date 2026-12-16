@@ -1,0 +1,7 @@
+[run]
+source = accounts,habits,notifications,config
+omit = */tests.py,*/test_*.py,*/migrations/*,*/wsgi.py,*/asgi.py
+
+[report]
+show_missing = True
+fail_under = 80
