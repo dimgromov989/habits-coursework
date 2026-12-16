@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.template
+.venv/
+.deps/
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.sqlite3-*
+.coverage
+htmlcov/
+.pytest_cache/
+celerybeat-schedule*
+celerybeat.pid
+*.log
+*.tmp
