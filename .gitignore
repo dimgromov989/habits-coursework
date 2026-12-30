@@ -14,3 +14,4 @@ celerybeat-schedule*
 celerybeat.pid
 *.log
 *.tmp
+staticfiles/

@@ -1,0 +1,59 @@
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: habits-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Lint, tests and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash -n deploy/deploy.sh
+      - run: bash deploy/check.sh
+
+  build:
+    name: Build, smoke test and deploy
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build production image
+        run: docker compose build web
+      - name: Start all services
+        run: docker compose up -d --no-build --wait --wait-timeout 180
+      - name: Check API, static files and Celery through Redis
+        run: |
+          curl -fsS http://127.0.0.1:8080/api/habits/public/ | jq -e '.results == []'
+          curl -fsS http://127.0.0.1:8080/static/admin/css/base.css -o /dev/null
+          docker compose exec -T web python manage.py shell -c \
+            'from notifications.tasks import send_due_reminders; assert send_due_reminders.delay().get(timeout=15) == 0'
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --tail=80
+      - name: Deploy verified image over SSH
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: bash deploy/deploy.sh

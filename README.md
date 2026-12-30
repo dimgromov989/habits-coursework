@@ -3,7 +3,124 @@
 Бэкенд SPA по мотивам книги «Атомные привычки». Реализованы регистрация, JWT,
 личные и публичные привычки, валидация, CORS и Telegram-напоминания через Celery.
 
-## Установка и запуск
+## Запуск одной командой
+
+В корне проекта выполните команду с установленным Docker Desktop или
+Docker Engine с современным плагином Compose (`docker compose` с поддержкой `--wait`).
+
+```bash
+docker compose up -d --build --wait
+```
+
+Откройте [Swagger UI](http://127.0.0.1:8080/api/docs/) или
+[публичный список привычек](http://127.0.0.1:8080/api/habits/public/).
+При первом запуске база пуста. Устанавливать Python на хост и создавать
+`.env` для локального запуска не требуется.
+
+| Контейнер | Назначение |
+| --- | --- |
+| db | PostgreSQL 16 хранит пользователей и привычки |
+| redis | Брокер Celery и хранилище результатов |
+| web | Django под Gunicorn, при старте применяет миграции и собирает статику |
+| worker | Выполняет фоновые задачи после готовности web |
+| beat | Раз в минуту ставит в очередь проверку напоминаний |
+| nginx | Принимает HTTP-запросы, раздаёт статику и проксирует запросы к web |
+
+Наружу опубликован только Nginx, локально на `127.0.0.1:8080`.
+База, Redis и статика используют именованные тома. Для смены порта
+добавьте `HTTP_PORT=8081` в `.env` и повторите команду запуска.
+Для Telegram добавьте в тот же файл `TELEGRAM_BOT_TOKEN`.
+В Compose база и адреса Redis заданы через имена сервисов. Значения
+пароля БД и ключа Django по умолчанию предназначены только для локальной разработки.
+При изменении `DJANGO_ALLOWED_HOSTS` оставьте `127.0.0.1` для проверок готовности.
+
+```bash
+docker compose ps
+docker compose logs --tail=50 web worker beat nginx
+docker compose exec web python manage.py createsuperuser
+docker compose down
+```
+
+Последняя команда останавливает проект, сохраняя данные. Для запуска тех же
+проверок, что в CI, из Bash или Git Bash выполните `bash deploy/check.sh`.
+Скрипт запускает PostgreSQL и Redis, собирает тестовый образ и создаёт
+отдельную тестовую базу. Остановить оставшиеся сервисы можно через `docker compose down`.
+
+## GitHub Actions и деплой
+
+[Workflow](.github/workflows/ci-cd.yml) запускается для PR в `develop`
+и для каждого push в `develop`, включая слияние PR.
+
+1. `verify` проверяет синтаксис скрипта деплоя, конфигурацию Compose,
+   стиль Python, настройки Django, миграции и OpenAPI. Тесты работают
+   с PostgreSQL, порог покрытия составляет 80%.
+2. `build` собирает образ с тегом SHA коммита, запускает все шесть сервисов
+   и проверяет публичный API, статику и выполнение задачи Celery через Redis.
+3. Только при успешном push-пайплайне в `develop` [скрипт деплоя](deploy/deploy.sh)
+   передаёт этот же образ по SSH через `docker save` и `docker load`,
+   копирует Compose и конфигурацию Nginx в `~/habits` на ВМ. Затем запускает
+   Compose без пересборки, ждёт готовности контейнеров, проверяет статику
+   и запрашивает публичный API с GitHub Runner. В PR шаг деплоя пропускается.
+
+### Подготовка ВМ в Yandex Cloud
+
+1. Создайте выделенную ВМ Ubuntu 24.04 x86-64 с публичным IPv4 и доступом
+   по SSH. Разрешите входящие TCP 22 для деплоя и TCP 80 для HTTP.
+   Хосту нужен исходящий доступ к Docker Hub. Для проверки используйте
+   тестовые данные. Перед работой с реальными паролями и JWT настройте HTTPS.
+2. Установите [Docker Engine и Compose plugin](https://docs.docker.com/engine/install/ubuntu/)
+   из репозитория Docker. На ВМ выполните команды ниже для отдельного пользователя.
+
+```bash
+sudo systemctl enable --now docker
+sudo adduser --disabled-password --gecos "" deploy
+sudo usermod -aG docker deploy
+sudo install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+sudo -u deploy docker info
+sudo -u deploy docker compose version
+```
+
+3. Создайте отдельную пару ключей для Actions на доверенном компьютере
+   в Bash без парольной фразы. Замените `VM_IP` и `ubuntu` на адрес и
+   имя администратора вашей ВМ. До подключения сверьте отпечаток ключа хоста
+   с выводом `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` в консоли ВМ.
+
+```bash
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/habits_actions
+cat ~/.ssh/habits_actions.pub | ssh ubuntu@VM_IP 'sudo -u deploy tee -a /home/deploy/.ssh/authorized_keys >/dev/null && sudo chmod 600 /home/deploy/.ssh/authorized_keys'
+ssh -i ~/.ssh/habits_actions deploy@VM_IP 'docker compose version && openssl version'
+ssh ubuntu@VM_IP 'cat /etc/ssh/ssh_host_ed25519_key.pub'
+```
+
+Доступ к [группе docker](https://docs.docker.com/engine/install/linux-postinstall/)
+даёт права уровня root. Защитите ветку `develop`, ограничьте доступ к ключу.
+
+### Секреты и первый запуск
+
+В GitHub откройте **Settings → Secrets and variables → Actions → New repository secret**.
+До слияния в `develop` добавьте четыре секрета.
+
+| Секрет | Значение |
+| --- | --- |
+| `DEPLOY_HOST` | Публичный IPv4 или DNS-имя ВМ без схемы и порта |
+| `DEPLOY_USER` | `deploy` |
+| `DEPLOY_SSH_KEY` | Содержимое приватного файла `~/.ssh/habits_actions` целиком с переносами строк |
+| `DEPLOY_KNOWN_HOSTS` | Одна строка из адреса `DEPLOY_HOST`, пробела и проверенного публичного ключа хоста, например `VM_IP ssh-ed25519 AAAA…` |
+
+При первом деплое скрипт создаёт на сервере `~/habits/.env` с закрытыми
+правами, случайным ключом Django, паролем PostgreSQL, `DJANGO_DEBUG=0`
+и портом 80. Следующие деплои сохраняют эти секреты и обновляют `APP_TAG`.
+При необходимости добавьте токен Telegram в этот файл и выполните
+`cd ~/habits && docker compose up -d --no-build --wait`.
+При смене IP обновите секреты адреса и ключа хоста, а также `DJANGO_ALLOWED_HOSTS` на ВМ.
+
+Проверьте журнал во вкладке **Actions** и откройте `http://VM_IP/api/docs/`.
+Для диагностики на ВМ выполните `cd ~/habits && docker compose ps` и
+`docker compose logs --tail=80`. После исправления настроек повторите
+неудачный запуск через **Re-run jobs**. После проверки остановите ВМ в
+консоли Yandex Cloud и проверьте расходы на оставшиеся ресурсы.
+
+## Запуск без Docker
 
 Нужны Python 3.13 и работающий Redis. Команды выполняются из корня проекта.
 
@@ -23,7 +140,7 @@ python manage.py runserver
 Переменные окружения процесса имеют приоритет. Секреты и локальные данные
 исключены из Git.
 
-Локально используется SQLite. Для PostgreSQL задайте `DATABASE_ENGINE=postgresql`
+При запуске без Docker по умолчанию используется SQLite. Для PostgreSQL задайте `DATABASE_ENGINE=postgresql`
 и значения `POSTGRES_*` из шаблона, затем примените миграции к выбранной базе.
 Все экземпляры Django и worker должны использовать одну базу и одну таймзону.
 
