@@ -1,0 +1,11 @@
+**
+!manage.py
+!requirements*.txt
+!.coveragerc
+!accounts/
+!habits/
+!notifications/
+!config/
+**/__pycache__/
+**/*.pyc
+**/.env*
